@@ -5,9 +5,10 @@ const oid=o=>o.id.slice(-4).toUpperCase();
 const empty=t=>h('div',{cls:'empty'},t);
 const stat=(l,val)=>h('div',{cls:'stat'},h('div',{cls:'mu sm'},l),h('b',{},String(val)));
 const toggle=(on,f)=>h('button',{cls:'switch'+(on?' on':''),on:{click:f}},h('i'));
+const ring=n=>{beep();if(n>1)setTimeout(()=>ring(n-1),900)};
 
 staffGate('delivery','🛵 डिलीवरी पैनल',(u,v)=>{
-  let orders=[],online=false,first=true,name='';
+  let orders=[],online=false,first=true,name='',pending=null;
   try{name=localStorage.getItem('agentName')||''}catch(err){}
   const agentRef=doc(db,'agents',u.uid);
   const upd=(id,d)=>safe(updateDoc(doc(db,'orders',id),d),'अपडेट नहीं हुआ');
@@ -50,6 +51,11 @@ staffGate('delivery','🛵 डिलीवरी पैनल',(u,v)=>{
 
     const out=[header('🛵 डिलीवरी',online?'🟢 ऑनलाइन, ऑर्डर ले सकते हैं':'⚪ ऑफ़लाइन',[
       h('button',{cls:'btn ghost sm',on:{click:()=>signOut(auth)}},'लॉगआउट')])];
+
+    if(pending)out.push(h('div',{cls:'alert'},h('div',{cls:'row'},
+      h('b',{},'🛵 '+pending),
+      h('button',{cls:'btn sm ok',on:{click:()=>{pending=null;draw()}}},'देखा'))));
+
     out.push(h('div',{cls:'card'},
       h('div',{cls:'row'},h('b',{},'मैं ऑनलाइन हूँ'),toggle(online,()=>goOnline(!online))),
       nameInp));
@@ -80,9 +86,9 @@ staffGate('delivery','🛵 डिलीवरी पैनल',(u,v)=>{
     if(!first)s.docChanges().forEach(c=>{
       const o=c.doc.data();
       if(o.status==='ready'&&online){
-        beep();
+        ring(3);
         notify('नया पिकअप 🛵',o.address);
-        toast('एक ऑर्डर पिकअप के लिए तैयार है');
+        pending='नया ऑर्डर पिकअप के लिए तैयार है: #'+oid(o)+' · '+o.address;
       }
     });
     first=false;
