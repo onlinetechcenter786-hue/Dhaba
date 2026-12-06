@@ -1,141 +1,127 @@
-import { auth, db, signInAnonymously, doc, collection, addDoc, onSnapshot, DEFAULT_MENU, FLOW, ST, h, topBanner, safe } from "./common.js";
+import {auth,db,signInAnonymously,doc,collection,addDoc,updateDoc,onSnapshot,query,where,DEFAULT_MENU,ST,h,money,timeAgo,steps,badge,tabs,toast,safe,sheet,initTheme,header,setCount,notify} from "./common.js";
 
-const v = document.getElementById('v');
-let menu = DEFAULT_MENU, cart = {}, form = { n: '', p: '', a: '' }, mine = null, uid = null, unsub = null;
+initTheme();
+const v=document.getElementById('v');
+let menu={...DEFAULT_MENU,items:[...DEFAULT_MENU.items]};
+let cart={},orders=[],tab='menu',uid='';
+let prof={};try{prof=JSON.parse(localStorage.getItem('prof')||'{}')}catch(err){}
+const DONE=['delivered','rejected','cancelled'];
+const empty=t=>h('div',{cls:'empty'},t);
+const oid=o=>o.id.slice(-4).toUpperCase();
+const cartItems=()=>menu.items.filter(m=>m.on&&cart[m.id]).map(m=>({id:m.id,name:m.name,qty:cart[m.id],price:m.price}));
+const subOf=items=>items.reduce((a,i)=>a+i.qty*i.price,0);
+const validPhone=p=>/^\d{10}$/.test(String(p||'').replace(/\D/g,''));
 
-function track(id) {
-  unsub && unsub();
-  unsub = onSnapshot(doc(db, 'orders', id), s => {
-    mine = s.exists() ? { id: s.id, ...s.data() } : null;
-    draw();
-  });
+function chg(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);if(!cart[id])delete cart[id];draw()}
+
+function orderCard(o){
+  const acts=[];
+  if(o.status==='new')acts.push(h('button',{cls:'btn sm bad',on:{click:()=>cancelOrder(o)}},'रद्द करें'));
+  if(DONE.includes(o.status))acts.push(h('button',{cls:'btn sm ghost',on:{click:()=>reorder(o)}},'फिर से मंगाएँ'));
+  return h('div',{cls:'card'},
+    h('div',{cls:'row'},h('b',{},'#'+oid(o)),badge(o.status)),
+    FLOW_SHOW.includes(o.status)?steps(o.status):null,
+    h('div',{cls:'sm'},o.items.map(i=>i.qty+' × '+i.name).join(', ')),
+    h('div',{cls:'mu sm'},'कुल '+money(o.total)+' · '+timeAgo(o.ts)),
+    (o.status==='picked'&&o.agent)?h('div',{cls:'sm'},'🛵 '+o.agent+' आपका ऑर्डर लेकर आ रहे हैं'):null,
+    acts.length?h('div',{cls:'row g8 wrap'},...acts):null);
 }
+const FLOW_SHOW=['new','accepted','ready','picked','delivered'];
 
-const items = () => menu.filter(m => m.on && cart[m.id]).map(m => ({ name: m.name, qty: cart[m.id], price: m.price }));
-
-function draw(force) {
-  if (!force && document.activeElement?.tagName === 'INPUT') return;
-
-  const it = items();
-  const tot = it.reduce((a, i) => a + i.qty * i.price, 0);
-  const count = it.reduce((a, i) => a + i.qty, 0);
-  const f = (k, ph, t) => h('input', {
-    placeholder: ph,
-    value: form[k],
-    type: t || 'text',
-    on: { input: e => form[k] = e.target.value }
-  });
-
-  const activeMenu = menu.filter(m => m.on);
-  const out = [
-    topBanner('bag', 'लाइट डिलीवरी', 'ताज़ा और तेज़ होम डिलीवरी', count ? count + ' आइटम' : 'मेन्यू')
-  ];
-
-  if (mine) {
-    const i = FLOW.indexOf(mine.status);
-    out.push(
-      h('h2', {}, 'लाइव ऑर्डर स्टेटस', h('span', { cls: 'sec-count' }, '#' + mine.id.slice(-4).toUpperCase())),
-      h('div', { cls: 'card card-soft' },
-        h('div', { cls: 'row' },
-          h('b', { style: 'font-size:16px' }, ST[mine.status] || mine.status),
-          h('span', { cls: 'tag st-' + mine.status }, '₹' + mine.total)
-        ),
-        h('div', { cls: 'steps' }, FLOW.map((s, k) => h('i', { cls: k <= i ? 'd' : '' }))),
-        h('div', { cls: 'step-labels' },
-          h('span', {}, 'नया'),
-          h('span', {}, 'तैयार'),
-          h('span', {}, 'रेडी'),
-          h('span', {}, 'रास्ते में'),
-          h('span', {}, 'डिलीवर')
-        ),
-        h('div', { cls: 'mu', style: 'margin-top:6px' }, mine.items.map(x => x.qty + ' × ' + x.name).join(', ')),
-        mine.agent ? h('div', { style: 'margin-top:6px;font-weight:700;font-size:13px' }, '🛵 डिलीवरी पार्टनर: ' + mine.agent) : ''
-      )
-    );
-  }
-
-  out.push(h('h2', {}, 'आज का मेन्यू', h('span', { cls: 'sec-count' }, activeMenu.length + ' उपलब्ध')));
-
-  if (!activeMenu.length) {
-    out.push(h('div', { cls: 'card empty-state' }, 'अभी कोई आइटम उपलब्ध नहीं है।'));
-  } else {
-    activeMenu.forEach(m => {
-      const q = cart[m.id] || 0;
-      out.push(
-        h('div', { cls: 'card row' },
-          h('div', { cls: 'col' },
-            h('b', { style: 'font-size:15px' }, m.name),
-            h('span', { cls: 'price-tag' }, '₹' + m.price)
-          ),
-          h('div', { cls: 'q' },
-            h('button', {
-              cls: 's',
-              on: { click: () => { cart[m.id] = Math.max(0, q - 1); draw(1); } }
-            }, '−'),
-            h('b', {}, q),
-            h('button', {
-              on: { click: () => { cart[m.id] = q + 1; draw(1); } }
-            }, '+')
-          )
-        )
-      );
+function draw(){
+  const items=cartItems(),count=items.reduce((a,i)=>a+i.qty,0),sub=subOf(items);
+  const active=orders.filter(o=>!DONE.includes(o.status)).sort((a,b)=>b.ts-a.ts);
+  const out=[header('🍽️ Dhaba','ताज़ा खाना, सीधे आपके दरवाज़े तक')];
+  if(!menu.open)out.push(h('div',{cls:'alert'},'अभी दुकान बंद है। थोड़ी देर बाद फिर कोशिश करें।'));
+  out.push(tabs([['menu','मेन्यू'],['orders','मेरे ऑर्डर',active.length]],tab,k=>{tab=k;draw()}));
+  if(tab==='menu'){
+    if(active.length){out.push(h('h2',{},'चल रहा ऑर्डर'));out.push(orderCard(active[0]))}
+    const shown=menu.items.filter(m=>m.on);
+    if(!shown.length)out.push(empty('अभी कोई आइटम उपलब्ध नहीं'));
+    shown.forEach(m=>{
+      const q=cart[m.id]||0;
+      out.push(h('div',{cls:'item'},
+        h('div',{cls:'grow'},h('b',{},m.name),h('div',{cls:'mu sm'},money(m.price))),
+        q?h('div',{cls:'stepper'},
+            h('button',{on:{click:()=>chg(m.id,-1)}},'−'),
+            h('b',{},String(q)),
+            h('button',{on:{click:()=>chg(m.id,1)}},'+'))
+         :h('button',{cls:'btn sm',disabled:!menu.open,on:{click:()=>chg(m.id,1)}},'जोड़ें')));
     });
+    if(count)out.push(h('div',{cls:'bar'},
+      h('div',{},h('div',{cls:'mu sm'},count+' आइटम · डिलीवरी '+money(menu.fee)),h('b',{},money(sub+menu.fee))),
+      h('button',{cls:'btn',on:{click:()=>checkout(items,sub)}},'ऑर्डर करें →')));
+  }else{
+    if(!orders.length)out.push(empty('अभी तक कोई ऑर्डर नहीं। मेन्यू से कुछ चुनिए!'));
+    [...orders].sort((a,b)=>b.ts-a.ts).forEach(o=>out.push(orderCard(o)));
   }
-
-  out.push(
-    h('h2', {}, 'डिलीवरी विवरण'),
-    h('div', { cls: 'card' },
-      f('n', 'आपका पूरा नाम'),
-      f('p', 'मोबाइल नंबर', 'tel'),
-      f('a', 'पूरा डिलीवरी पता (मकान/गली/लैंडमार्क)'),
-      h('button', {
-        cls: 'btn-primary-lg',
-        disabled: !tot,
-        on: { click: place }
-      }, tot ? `ऑर्डर करें · ₹${tot}` : 'मेन्यू से आइटम चुनें')
-    )
-  );
-
   v.replaceChildren(...out);
 }
 
-async function place() {
-  const it = items();
-  if (!form.n.trim() || !form.p.trim() || !form.a.trim()) return alert('नाम, फ़ोन और पता भरें');
-  await safe((async () => {
-    const r = await addDoc(collection(db, 'orders'), {
-      ownerUid: uid,
-      status: 'new',
-      items: it,
-      total: it.reduce((a, i) => a + i.qty * i.price, 0),
-      name: form.n.trim(),
-      phone: form.p.trim(),
-      address: form.a.trim(),
-      ts: Date.now()
+function checkout(items,sub){
+  const inp=(k,ph,t)=>h('input',{placeholder:ph,type:t||'text',value:prof[k]||'',on:{input:e=>{prof[k]=e.target.value}}});
+  const note=h('input',{placeholder:'ख़ास बात (जैसे कम मिर्च) — वैकल्पिक'});
+  const body=h('div',{},
+    h('div',{cls:'card'},
+      items.map(i=>h('div',{cls:'row sm'},h('span',{},i.qty+' × '+i.name),h('span',{},money(i.qty*i.price)))),
+      h('div',{cls:'row sm mu'},h('span',{},'डिलीवरी फ़ीस'),h('span',{},money(menu.fee))),
+      h('div',{cls:'row'},h('b',{},'कुल'),h('b',{},money(sub+menu.fee)))),
+    inp('name','आपका नाम'),
+    inp('phone','फ़ोन नंबर (10 अंक)','tel'),
+    inp('address','पूरा पता'),
+    note,
+    h('div',{cls:'mu sm',style:'margin-top:8px'},'💵 भुगतान डिलीवरी पर नकद'),
+    h('button',{cls:'btn full',style:'margin-top:12px',on:{click:()=>place(items,sub,note.value,bg)}},'ऑर्डर कन्फ़र्म करें'));
+  const bg=sheet('ऑर्डर की पुष्टि',body);
+}
+
+async function place(items,sub,note,bg){
+  if(!prof.name||!prof.name.trim())return toast('अपना नाम लिखें');
+  if(!validPhone(prof.phone))return toast('फ़ोन नंबर 10 अंक का लिखें');
+  if(!prof.address||!prof.address.trim())return toast('डिलीवरी का पता लिखें');
+  if(!menu.open)return toast('दुकान अभी बंद है');
+  prof.phone=prof.phone.replace(/\D/g,'');
+  try{localStorage.setItem('prof',JSON.stringify(prof))}catch(err){}
+  const data={ownerUid:uid,status:'new',
+    items:items.map(({name,qty,price})=>({name,qty,price})),
+    subtotal:sub,fee:menu.fee,total:sub+menu.fee,
+    name:prof.name.trim(),phone:prof.phone,address:prof.address.trim(),
+    note:(note||'').trim().slice(0,200),ts:Date.now()};
+  const ok=await safe(addDoc(collection(db,'orders'),data),'ऑर्डर नहीं गया, दोबारा कोशिश करें');
+  if(ok){cart={};bg.remove();tab='orders';toast('ऑर्डर मिल गया! 🎉');draw()}
+}
+
+async function cancelOrder(o){
+  if(!confirm('यह ऑर्डर रद्द करें?'))return;
+  const ok=await safe(updateDoc(doc(db,'orders',o.id),{status:'cancelled'}),'रद्द नहीं हुआ');
+  if(ok)toast('ऑर्डर रद्द हो गया');
+}
+
+function reorder(o){
+  cart={};
+  o.items.forEach(i=>{const m=menu.items.find(x=>x.name===i.name&&x.on);if(m)cart[m.id]=i.qty});
+  tab='menu';draw();
+  toast(Object.keys(cart).length?'आइटम कार्ट में डाल दिए':'ये आइटम अभी मेन्यू में नहीं हैं');
+}
+
+(async()=>{
+  try{uid=(await signInAnonymously(auth)).user.uid}
+  catch(err){v.replaceChildren(h('div',{cls:'alert'},'कनेक्ट नहीं हो पाया। Firebase में Anonymous लॉगिन चालू करें।'));return}
+  onSnapshot(doc(db,'menu','main'),s=>{
+    if(s.exists()){const d=s.data();menu={open:d.open!==false,fee:Number(d.fee)||0,items:d.items||[]}}
+    draw();
+  },()=>draw());
+  let first=true;
+  onSnapshot(query(collection(db,'orders'),where('ownerUid','==',uid)),s=>{
+    const prev=orders;
+    orders=s.docs.map(d=>({id:d.id,...d.data()}));
+    if(!first)orders.forEach(o=>{
+      const p=prev.find(x=>x.id===o.id);
+      if(p&&p.status!==o.status){toast('#'+oid(o)+': '+ST[o.status]);notify('Dhaba',ST[o.status]+' (#'+oid(o)+')')}
     });
-    try { localStorage.setItem('myOrder', r.id); } catch (e) {}
-    cart = {};
-    track(r.id);
-    draw(1);
-  })());
-}
-
-try {
-  uid = (await signInAnonymously(auth)).user.uid;
-} catch (e) {
-  v.textContent = 'कनेक्ट नहीं हो पाया। Firebase में Anonymous लॉगिन चालू करें।';
-  throw e;
-}
-
-onSnapshot(doc(db, 'menu', 'main'), s => {
-  const d = s.exists() && s.data().items;
-  menu = d && d.length ? d : DEFAULT_MENU;
+    first=false;
+    setCount('Dhaba',orders.filter(o=>!DONE.includes(o.status)).length);
+    draw();
+  });
   draw();
-}, () => draw());
-
-try {
-  const id = localStorage.getItem('myOrder');
-  id && track(id);
-} catch (e) {}
-
-draw(1);
+})();

@@ -11,11 +11,15 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
     }
     match /staff/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;   // लिखना सिर्फ़ Console से
+      allow read: if signedIn() && request.auth.uid == uid;
     }
     match /menu/{id} {
       allow read: if true;
       allow write: if isStaff('restaurant');
+    }
+    match /agents/{uid} {
+      allow read: if signedIn();
+      allow write: if request.auth.uid == uid && isStaff('delivery');
     }
     match /orders/{id} {
       allow create: if signedIn()
@@ -24,16 +28,23 @@ service cloud.firestore {
         && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 10
         && request.resource.data.total is number;
       allow read: if signedIn() && (resource.data.ownerUid == request.auth.uid || anyStaff());
+      allow delete: if false;
       allow update: if
-        (isStaff('restaurant')
-          && resource.data.status in ['new','accepted']
-          && request.resource.data.status in ['accepted','rejected','ready']
+        (signedIn() && resource.data.ownerUid == request.auth.uid
+          && resource.data.status == 'new' && request.resource.data.status == 'cancelled'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
-        ||
-        (isStaff('delivery')
-          && resource.data.status in ['ready','picked']
-          && request.resource.data.status in ['picked','delivered']
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','agent','agentUid']));
+        || (isStaff('restaurant')
+          && ((resource.data.status == 'new' && request.resource.data.status in ['accepted','rejected'])
+            || (resource.data.status == 'accepted' && request.resource.data.status == 'ready'))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+        || (isStaff('delivery')
+          && resource.data.status == 'ready' && request.resource.data.status == 'picked'
+          && request.resource.data.agentUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasSubset(['status','agent','agentUid']))
+        || (isStaff('delivery')
+          && resource.data.status == 'picked' && resource.data.agentUid == request.auth.uid
+          && request.resource.data.status == 'delivered'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
     }
   }
 }

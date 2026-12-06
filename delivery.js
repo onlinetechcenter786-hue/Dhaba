@@ -1,86 +1,92 @@
-import { db, staffGate, doc, collection, updateDoc, onSnapshot, query, orderBy, limit, h, topBanner, orderCard, safe } from "./common.js";
+import {db,auth,staffGate,signOut,doc,updateDoc,setDoc,onSnapshot,collection,query,orderBy,limit,h,money,timeAgo,badge,header,safe,toast,beep,notify,setCount,contactRow,initTheme} from "./common.js";
 
-staffGate('delivery', 'डिलीवरी पैनल', (u, v) => {
-  let orders = [];
-  const nameKey = 'agentName';
-  let nm = '';
-  try { nm = localStorage.getItem(nameKey) || ''; } catch (e) {}
+initTheme();
+const oid=o=>o.id.slice(-4).toUpperCase();
+const empty=t=>h('div',{cls:'empty'},t);
+const stat=(l,val)=>h('div',{cls:'stat'},h('div',{cls:'mu sm'},l),h('b',{},String(val)));
+const toggle=(on,f)=>h('button',{cls:'switch'+(on?' on':''),on:{click:f}},h('i'));
 
-  const inp = h('input', { placeholder: 'आपका नाम (डिलीवरी पार्टनर)', value: nm });
-  const upd = (id, d) => safe(updateDoc(doc(db, 'orders', id), d));
+staffGate('delivery','🛵 डिलीवरी पैनल',(u,v)=>{
+  let orders=[],online=false,first=true,name='';
+  try{name=localStorage.getItem('agentName')||''}catch(err){}
+  const agentRef=doc(db,'agents',u.uid);
+  const upd=(id,d)=>safe(updateDoc(doc(db,'orders',id),d),'अपडेट नहीं हुआ');
+  const saveAgent=patch=>safe(setDoc(agentRef,{name:name||'डिलीवरी पार्टनर',updated:Date.now(),...patch},{merge:true}),'सेव नहीं हुआ');
+  const goOnline=on=>{
+    if(on&&!name.trim())return toast('पहले ऊपर अपना नाम लिखें');
+    saveAgent({online:on});
+  };
+  const nameInp=h('input',{placeholder:'आपका नाम',value:name,on:{change:e=>{
+    name=e.target.value.trim();
+    try{localStorage.setItem('agentName',name)}catch(err){}
+    if(online)saveAgent({});
+  }}});
+  const claim=o=>{
+    if(!online)return toast('पहले ऑनलाइन हों');
+    if(!name.trim())return toast('ऊपर अपना नाम लिखें');
+    upd(o.id,{status:'picked',agent:name.trim(),agentUid:u.uid});
+  };
 
-  function draw() {
-    if (document.activeElement === inp) return;
+  function card(o,acts){
+    return h('div',{cls:'card'},
+      h('div',{cls:'row'},h('b',{},'#'+oid(o)+' · '+money(o.total)),badge(o.status)),
+      h('div',{cls:'sm'},o.items.map(i=>i.qty+' × '+i.name).join(', ')),
+      o.note?h('div',{cls:'note'},'📝 '+o.note):null,
+      h('div',{cls:'sm'},'📍 '+o.address),
+      h('div',{cls:'mu sm'},o.name+' · '+o.phone+' · डिलीवरी फ़ीस '+money(o.fee)+' · '+timeAgo(o.ts)),
+      contactRow(o),
+      acts?h('div',{cls:'row g8 wrap'},...acts):null);
+  }
 
-    const readyList = orders.filter(o => o.status === 'ready');
-    const myActive = orders.filter(o => o.status === 'picked' && o.agentUid === u.uid);
-    const dn = orders.filter(o => o.status === 'delivered' && o.agentUid === u.uid && new Date(o.ts).toDateString() === new Date().toDateString());
+  function draw(){
+    const ae=document.activeElement;
+    if(ae&&v.contains(ae)&&ae.tagName==='INPUT')return;
+    const ready=orders.filter(o=>o.status==='ready').sort((a,b)=>a.ts-b.ts);
+    const mine=orders.filter(o=>o.status==='picked'&&o.agentUid===u.uid);
+    const today=new Date().toDateString();
+    const done=orders.filter(o=>o.status==='delivered'&&o.agentUid===u.uid&&new Date(o.ts).toDateString()===today);
+    const fees=done.reduce((s,o)=>s+(Number(o.fee)||0),0);
+    setCount('Dhaba डिलीवरी',ready.length);
 
-    const out = [
-      topBanner('bike', 'डिलीवरी पैनल', 'पिकअप और डिलीवरी ट्रैकर', dn.length + ' आज पूरे'),
-      h('div', { cls: 'card' },
-        h('div', { style: 'font-weight:700' }, 'पार्टनर प्रोफ़ाइल'),
-        inp
-      ),
-      h('h2', {}, 'पिकअप के लिए तैयार', h('span', { cls: 'sec-count' }, readyList.length))
-    ];
+    const out=[header('🛵 डिलीवरी',online?'🟢 ऑनलाइन, ऑर्डर ले सकते हैं':'⚪ ऑफ़लाइन',[
+      h('button',{cls:'btn ghost sm',on:{click:()=>signOut(auth)}},'लॉगआउट')])];
+    out.push(h('div',{cls:'card'},
+      h('div',{cls:'row'},h('b',{},'मैं ऑनलाइन हूँ'),toggle(online,()=>goOnline(!online))),
+      nameInp));
 
-    if (!readyList.length) {
-      out.push(h('div', { cls: 'card empty-state' }, 'अभी पिकअप के लिए कोई ऑर्डर तैयार नहीं है।'));
-    } else {
-      readyList.forEach(o => {
-        out.push(orderCard(o, [
-          h('button', {
-            style: 'flex:1',
-            on: {
-              click: () => {
-                const n = inp.value.trim() || 'डिलीवरी पार्टनर';
-                try { localStorage.setItem(nameKey, n); } catch (e) {}
-                upd(o.id, { status: 'picked', agent: n, agentUid: u.uid });
-              }
-            }
-          }, 'मैं लूँगा')
-        ]));
-      });
-    }
+    out.push(h('h2',{},'🍳 पिकअप के लिए तैयार ('+ready.length+')'));
+    if(!ready.length)out.push(empty('अभी कोई ऑर्डर तैयार नहीं'));
+    ready.forEach(o=>out.push(card(o,[h('button',{cls:'btn sm ok',disabled:!online,on:{click:()=>claim(o)}},'मैं लूँगा')])));
 
-    out.push(h('h2', {}, 'मेरे रास्ते वाले ऑर्डर', h('span', { cls: 'sec-count' }, myActive.length)));
+    out.push(h('h2',{},'🛵 मेरे रास्ते पर ('+mine.length+')'));
+    if(!mine.length)out.push(empty('अभी कोई ऑर्डर आपके पास नहीं'));
+    mine.forEach(o=>out.push(card(o,[
+      h('button',{cls:'btn sm ok',on:{click:()=>upd(o.id,{status:'delivered'})}},'डिलीवर हो गया ✓'),
+      h('a',{cls:'btn sm ghost',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(o.address),target:'_blank',rel:'noopener'},'🗺️ रास्ता')])));
 
-    if (!myActive.length) {
-      out.push(h('div', { cls: 'card empty-state' }, 'आपके रास्ते में अभी कोई ऑर्डर नहीं है।'));
-    } else {
-      myActive.forEach(o => {
-        out.push(orderCard(o, [
-          h('button', {
-            cls: 'g',
-            style: 'flex:1',
-            on: { click: () => upd(o.id, { status: 'delivered' }) }
-          }, 'डिलीवर हो गया'),
-          h('a', {
-            href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(o.address),
-            target: '_blank',
-            rel: 'noopener'
-          }, h('button', { cls: 's' }, 'मैप खोलें'))
-        ]));
-      });
-    }
-
-    out.push(
-      h('h2', {}, 'आज की डिलीवरी'),
-      h('div', { cls: 'card stat-box' },
-        h('span', { cls: 'mu' }, 'आज आपके द्वारा पूरे किए गए ऑर्डर'),
-        h('span', { cls: 'stat-val' }, dn.length + ' पूरे')
-      ),
-      h('div', { cls: 'footer-bar' },
-        h('button', { cls: 's', on: { click: () => import('./common.js').then(m => m.auth.signOut()) } }, 'लॉगआउट')
-      )
-    );
-
+    out.push(h('h2',{},'💰 आज का हिसाब'));
+    out.push(h('div',{cls:'stats'},stat('आज पूरे किए',done.length),stat('आज की फ़ीस',money(fees))));
     v.replaceChildren(...out);
   }
 
-  onSnapshot(query(collection(db, 'orders'), orderBy('ts', 'desc'), limit(60)), s => {
-    orders = s.docs.map(d => ({ id: d.id, ...d.data() }));
+  onSnapshot(agentRef,s=>{
+    const d=s.exists()?s.data():{};
+    online=!!d.online;
+    if(d.name&&!name){name=d.name;nameInp.value=name}
+    draw();
+  },()=>draw());
+
+  onSnapshot(query(collection(db,'orders'),orderBy('ts','desc'),limit(200)),s=>{
+    if(!first)s.docChanges().forEach(c=>{
+      const o=c.doc.data();
+      if(o.status==='ready'&&online){
+        beep();
+        notify('नया पिकअप 🛵',o.address);
+        toast('एक ऑर्डर पिकअप के लिए तैयार है');
+      }
+    });
+    first=false;
+    orders=s.docs.map(d=>({id:d.id,...d.data()}));
     draw();
   });
 });
