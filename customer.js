@@ -1,11 +1,12 @@
-import {auth,db,signInAnonymously,doc,collection,addDoc,updateDoc,onSnapshot,query,where,DEFAULT_MENU,ST,h,money,timeAgo,steps,badge,tabs,toast,safe,sheet,initTheme,header,setCount,notify} from "./common.js";
+import {auth,db,signInAnonymously,doc,collection,addDoc,updateDoc,onSnapshot,query,where,DEFAULT_MENU,ST,h,money,timeAgo,badge,tabs,toast,safe,sheet,initTheme,header,setCount,notify} from "./common.js";
 
 initTheme();
 const v=document.getElementById('v');
 let menu={...DEFAULT_MENU,items:[...DEFAULT_MENU.items]};
-let cart={},orders=[],tab='menu',uid='';
+let cart={},orders=[],tab='menu',uid='',q='';
 let prof={};try{prof=JSON.parse(localStorage.getItem('prof')||'{}')}catch(err){}
 const DONE=['delivered','rejected','cancelled'];
+const TRACK=[['new','ऑर्डर मिला'],['accepted','बन रहा है'],['ready','तैयार'],['picked','रास्ते में'],['delivered','पहुँच गया']];
 const empty=t=>h('div',{cls:'empty'},t);
 const oid=o=>o.id.slice(-4).toUpperCase();
 const cartItems=()=>menu.items.filter(m=>m.on&&cart[m.id]).map(m=>({id:m.id,name:m.name,qty:cart[m.id],price:m.price}));
@@ -14,43 +15,72 @@ const validPhone=p=>/^\d{10}$/.test(String(p||'').replace(/\D/g,''));
 
 function chg(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);if(!cart[id])delete cart[id];draw()}
 
+/* ---------- ऑर्डर ट्रैकिंग लाइन ---------- */
+function track(o){
+  const i=TRACK.findIndex(t=>t[0]===o.status);
+  if(i<0)return null;
+  return h('div',{cls:'track'},TRACK.map(([k,t],j)=>
+    h('div',{cls:'tr'+((j<i||o.status==='delivered')?' done':'')+((j===i&&o.status!=='delivered')?' now':'')},h('i'),h('span',{},t))));
+}
+
 function orderCard(o){
   const acts=[];
   if(o.status==='new')acts.push(h('button',{cls:'btn sm bad',on:{click:()=>cancelOrder(o)}},'रद्द करें'));
   if(DONE.includes(o.status))acts.push(h('button',{cls:'btn sm ghost',on:{click:()=>reorder(o)}},'फिर से मंगाएँ'));
   return h('div',{cls:'card'},
     h('div',{cls:'row'},h('b',{},'#'+oid(o)),badge(o.status)),
-    FLOW_SHOW.includes(o.status)?steps(o.status):null,
+    track(o),
     h('div',{cls:'sm'},o.items.map(i=>i.qty+' × '+i.name).join(', ')),
     h('div',{cls:'mu sm'},'कुल '+money(o.total)+' · '+timeAgo(o.ts)),
     (o.status==='picked'&&o.agent)?h('div',{cls:'sm'},'🛵 '+o.agent+' आपका ऑर्डर लेकर आ रहे हैं'):null,
     acts.length?h('div',{cls:'row g8 wrap'},...acts):null);
 }
-const FLOW_SHOW=['new','accepted','ready','picked','delivered'];
+
+/* ---------- मेन्यू: Zomato जैसा डिश कार्ड ---------- */
+// वैकल्पिक फ़ील्ड (मेन्यू में हों तो दिखेंगे): img, desc, rating, veg (true/false)
+function dish(m){
+  const n=cart[m.id]||0;
+  const media=m.img?h('img',{src:m.img,alt:m.name,loading:'lazy'}):h('div',{cls:'ph'},'🍽️');
+  const act=n
+    ?h('div',{cls:'stepper'},
+        h('button',{on:{click:()=>chg(m.id,-1)}},'−'),
+        h('b',{},String(n)),
+        h('button',{on:{click:()=>chg(m.id,1)}},'+'))
+    :h('button',{cls:'add',disabled:!menu.open,on:{click:()=>chg(m.id,1)}},'ADD');
+  return h('div',{cls:'dish'},
+    h('div',{cls:'dish-info'},
+      typeof m.veg==='boolean'?h('span',{cls:m.veg?'veg':'nonveg'}):null,
+      h('div',{cls:'dish-name'},m.name),
+      m.rating?h('div',{},h('span',{cls:'rate'},'★ '+m.rating)):null,
+      h('div',{cls:'dish-price'},money(m.price)),
+      m.desc?h('div',{cls:'mu sm'},m.desc):null),
+    h('div',{cls:'dish-media'},media,h('div',{cls:'dish-act'},act)));
+}
+
+const listBox=h('div',{cls:'menulist'});
+function renderList(){
+  const s=q.trim().toLowerCase();
+  const shown=menu.items.filter(m=>m.on&&(!s||String(m.name).toLowerCase().includes(s)));
+  listBox.replaceChildren(...(shown.length?shown.map(dish):[empty(s?'"'+q.trim()+'" नहीं मिला':'अभी कोई आइटम उपलब्ध नहीं')]));
+}
+const search=h('input',{type:'search',placeholder:'आइटम खोजें',on:{input:e=>{q=e.target.value;renderList()}}});
+const searchBox=h('label',{cls:'searchbox'},'🔍',search);
 
 function draw(){
+  if(document.activeElement===search){renderList();return}
   const items=cartItems(),count=items.reduce((a,i)=>a+i.qty,0),sub=subOf(items);
   const active=orders.filter(o=>!DONE.includes(o.status)).sort((a,b)=>b.ts-a.ts);
   const out=[header('🍽️ Dhaba','ताज़ा खाना, सीधे आपके दरवाज़े तक')];
   if(!menu.open)out.push(h('div',{cls:'alert'},'अभी दुकान बंद है। थोड़ी देर बाद फिर कोशिश करें।'));
   out.push(tabs([['menu','मेन्यू'],['orders','मेरे ऑर्डर',active.length]],tab,k=>{tab=k;draw()}));
   if(tab==='menu'){
+    out.push(h('div',{cls:'chips'},h('span',{cls:'chip'},'🛵 डिलीवरी '+money(menu.fee)),h('span',{cls:'chip'},'💵 डिलीवरी पर नकद')));
     if(active.length){out.push(h('h2',{},'चल रहा ऑर्डर'));out.push(orderCard(active[0]))}
-    const shown=menu.items.filter(m=>m.on);
-    if(!shown.length)out.push(empty('अभी कोई आइटम उपलब्ध नहीं'));
-    shown.forEach(m=>{
-      const q=cart[m.id]||0;
-      out.push(h('div',{cls:'item'},
-        h('div',{cls:'grow'},h('b',{},m.name),h('div',{cls:'mu sm'},money(m.price))),
-        q?h('div',{cls:'stepper'},
-            h('button',{on:{click:()=>chg(m.id,-1)}},'−'),
-            h('b',{},String(q)),
-            h('button',{on:{click:()=>chg(m.id,1)}},'+'))
-         :h('button',{cls:'btn sm',disabled:!menu.open,on:{click:()=>chg(m.id,1)}},'जोड़ें')));
-    });
+    renderList();
+    out.push(searchBox,listBox);
     if(count)out.push(h('div',{cls:'bar'},
       h('div',{},h('div',{cls:'mu sm'},count+' आइटम · डिलीवरी '+money(menu.fee)),h('b',{},money(sub+menu.fee))),
-      h('button',{cls:'btn',on:{click:()=>checkout(items,sub)}},'ऑर्डर करें →')));
+      h('button',{cls:'btn',on:{click:()=>checkout(items,sub)}},'कार्ट देखें →')));
   }else{
     if(!orders.length)out.push(empty('अभी तक कोई ऑर्डर नहीं। मेन्यू से कुछ चुनिए!'));
     [...orders].sort((a,b)=>b.ts-a.ts).forEach(o=>out.push(orderCard(o)));
